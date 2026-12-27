@@ -1,0 +1,10 @@
+{
+  "framework": null,
+  "buildCommand": "",
+  "outputDirectory": "web",
+  "cleanUrls": true,
+  "trailingSlash": false,
+  "rewrites": [
+    { "source": "/((?!styles\\.css|app\\.js|favicon\\.svg).*)", "destination": "/index.html" }
+  ]
+}
