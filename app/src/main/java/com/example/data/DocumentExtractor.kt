@@ -21,7 +21,8 @@ sealed interface ExtractedDocument {
 
     data class PdfContent(
         val fileName: String,
-        val bytes: ByteArray
+        val bytes: ByteArray,
+        val localExtractedText: String = ""
     ) : ExtractedDocument
 
     data class Error(val message: String) : ExtractedDocument
@@ -46,11 +47,12 @@ object DocumentExtractor {
 
                 val isPdf = mime == "application/pdf" || lowerName.endsWith(".pdf")
                 val isDocx = mime.contains("wordprocessingml") || lowerName.endsWith(".docx")
-                val isTxt = mime.startsWith("text/") || lowerName.endsWith(".txt") || lowerName.endsWith(".md")
+                val isTxt = mime.startsWith("text/") || lowerName.endsWith(".txt") ||
+                    lowerName.endsWith(".md") || lowerName.endsWith(".csv")
 
                 if (!isPdf && !isDocx && !isTxt) {
                     return@withContext ExtractedDocument.Error(
-                        "Unsupported file format. Please upload a PDF, TXT, or DOCX file."
+                        "Unsupported file format. Please upload a PDF, TXT, MD, or DOCX file."
                     )
                 }
 
@@ -65,7 +67,11 @@ object DocumentExtractor {
                     }
 
                     when {
-                        isPdf -> ExtractedDocument.PdfContent(fileName = fileName, bytes = bytes)
+                        isPdf -> ExtractedDocument.PdfContent(
+                            fileName = fileName,
+                            bytes = bytes,
+                            localExtractedText = extractPdfTextBestEffort(bytes)
+                        )
                         isDocx -> {
                             val text = extractDocxText(bytes)
                             if (text.isBlank()) {
@@ -181,5 +187,66 @@ object DocumentExtractor {
             eventType = parser.next()
         }
         return sb.toString().replace(Regex("\n{3,}"), "\n\n").trim()
+    }
+
+    /**
+     * Lightweight pure-Kotlin PDF text-stream extractor for uncompressed and FlateDecode text streams.
+     * Falls back cleanly to empty string for scanned/encrypted PDFs so Gemini multimodal can read them.
+     */
+    private fun extractPdfTextBestEffort(pdfBytes: ByteArray): String {
+        return try {
+            val rawLatin = String(pdfBytes, StandardCharsets.ISO_8859_1)
+            val collected = StringBuilder()
+
+            val streamRegex = Regex("stream\\r?\\n([\\s\\S]*?)\\r?\\nendstream")
+            streamRegex.findAll(rawLatin).forEach { match ->
+                val slice = match.groupValues[1].toByteArray(StandardCharsets.ISO_8859_1)
+                val decoded = tryInflate(slice) ?: slice
+                val content = String(decoded, StandardCharsets.ISO_8859_1)
+                if (content.contains("BT") && content.contains("ET")) {
+                    // Extract literal strings inside (...) preceding Tj / TJ
+                    Regex("\\(([^()\\\\]*(?:\\\\.[^()\\\\]*)*)\\)").findAll(content).forEach { strMatch ->
+                        val cleaned = strMatch.groupValues[1]
+                            .replace("\\n", "\n")
+                            .replace("\\r", " ")
+                            .replace("\\t", " ")
+                            .replace("\\(", "(")
+                            .replace("\\)", ")")
+                            .replace("\\\\", "\\")
+                        if (cleaned.any { it.isLetterOrDigit() }) {
+                            collected.append(cleaned).append(' ')
+                        }
+                    }
+                    collected.append('\n')
+                }
+            }
+            val result = collected.toString()
+                .replace(Regex("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F]"), " ")
+                .replace(Regex(" {2,}"), " ")
+                .replace(Regex("\n{3,}"), "\n\n")
+                .trim()
+            if (result.length >= 40) result else ""
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun tryInflate(data: ByteArray): ByteArray? = try {
+        val inflater = java.util.zip.Inflater()
+        inflater.setInput(data)
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(4096)
+        while (!inflater.finished()) {
+            val count = inflater.inflate(buf)
+            if (count == 0) {
+                if (inflater.needsInput() || inflater.needsDictionary()) break
+            } else {
+                out.write(buf, 0, count)
+            }
+        }
+        inflater.end()
+        out.toByteArray().takeIf { it.isNotEmpty() }
+    } catch (_: Exception) {
+        null
     }
 }

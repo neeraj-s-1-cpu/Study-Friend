@@ -9,6 +9,7 @@ import com.example.data.DocumentExtractor
 import com.example.data.ExtractedDocument
 import com.example.data.PrototypeData
 import com.example.data.ai.PrototypeAiSimulator
+import com.example.data.ai.StudyAiService
 import com.example.data.local.StudyDatabase
 import com.example.data.local.StudyRepository
 import com.example.model.Difficulty
@@ -85,6 +86,7 @@ class StudyViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = StudyRepository(StudyDatabase.getInstance(application).studyDao())
     private val aiSimulator = PrototypeAiSimulator()
+    private val aiService = StudyAiService()
 
     val isSimulationMode: Boolean = true
 
@@ -264,7 +266,6 @@ class StudyViewModel(application: Application) : AndroidViewModel(application) {
                     _uploadStatus.value = AsyncStatus.Idle
                 }
                 is ExtractedDocument.PdfContent -> {
-                    _pendingPdfBytes.value = result.bytes
                     _stagedFileName.value = result.fileName
                     _stagedFileType.value = "PDF"
                     _stagedTitle.value = result.fileName.removeSuffix(".pdf")
@@ -272,9 +273,17 @@ class StudyViewModel(application: Application) : AndroidViewModel(application) {
                         .replace('-', ' ')
                         .trim()
                         .ifBlank { "PDF Study Notes" }
-                    _stagedText.value = ""
-                    // Automatically analyze the PDF via Gemini multimodal to extract preview text immediately
-                    analyzeAndSaveCurrentMaterial()
+                    if (result.localExtractedText.length >= 40) {
+                        // Real text extracted locally — immediately ready to preview, edit, and analyze!
+                        _pendingPdfBytes.value = null
+                        _stagedText.value = result.localExtractedText
+                        _uploadStatus.value = AsyncStatus.Idle
+                    } else {
+                        // Try Gemini multimodal PDF extraction for compressed/scanned PDFs
+                        _pendingPdfBytes.value = result.bytes
+                        _stagedText.value = ""
+                        analyzeAndSaveCurrentMaterial()
+                    }
                 }
                 is ExtractedDocument.Error -> {
                     _uploadStatus.value = AsyncStatus.Error(result.message)
@@ -290,7 +299,7 @@ class StudyViewModel(application: Application) : AndroidViewModel(application) {
         val fileName = _stagedFileName.value ?: "$titleInput.txt"
         val fileType = _stagedFileType.value
 
-        if (pdfBytes == null && pastedText.length < 30) {
+        if (pdfBytes == null && pastedText.length < 25) {
             _uploadStatus.value = AsyncStatus.Error(
                 "Please upload a document or paste at least a couple sentences of study notes."
             )
@@ -299,12 +308,12 @@ class StudyViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             _uploadStatus.value = AsyncStatus.Loading(
-                if (pdfBytes != null) "Simulating PDF preview & concept extraction…"
-                else "Simulating note analysis…"
+                if (pdfBytes != null) "Extracting real text from PDF with Gemini AI…"
+                else "Analyzing your notes…"
             )
             try {
                 val analysis = if (pdfBytes != null) {
-                    aiSimulator.analyzePdfPlaceholder(fileName)
+                    aiService.analyzePdfNotes(pdfBytes, fileName)
                 } else {
                     aiSimulator.analyzeTextNotes(pastedText, titleInput)
                 }

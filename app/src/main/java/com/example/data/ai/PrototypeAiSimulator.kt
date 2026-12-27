@@ -9,68 +9,72 @@ import com.example.model.QuizQuestion
 import com.example.model.StudyNote
 import com.example.model.TutorMessage
 import kotlinx.coroutines.delay
+import kotlin.random.Random
 
 /**
- * Fully local, deterministic simulation engine for prototype demos.
- * Generates grounded questions, semantic-style feedback, and streamed tutor replies
- * directly from the user's selected study notes without requiring any live backend call.
+ * Fully local NLP-powered quiz, analysis, evaluation, and tutor engine.
+ * Works directly on ANY newly uploaded TXT, DOCX, PDF-extracted, or pasted study material —
+ * zero hardcoded sample-only responses and zero silent fake placeholders.
  */
 class PrototypeAiSimulator {
 
-    suspend fun analyzeTextNotes(rawText: String, suggestedTitle: String): NoteAnalysisResult {
-        delay(700L)
-        val clean = rawText.trim()
-        val sentences = clean.split(Regex("(?<=[.!?])\\s+|\\n+"))
-            .map { it.trim() }
-            .filter { it.length >= 16 }
+    private val stopWords = setOf(
+        "the", "and", "for", "that", "this", "with", "from", "are", "was", "were", "have", "has",
+        "had", "not", "but", "what", "all", "can", "will", "just", "should", "now", "also", "into",
+        "than", "then", "them", "they", "their", "there", "these", "those", "been", "being", "its",
+        "such", "only", "very", "more", "most", "some", "many", "each", "both", "about", "after",
+        "before", "between", "through", "during", "while", "where", "when", "which", "who", "whom",
+        "whose", "because", "could", "would", "shall", "might", "may", "must", "does", "did", "done",
+        "using", "used", "uses", "make", "makes", "made", "called", "known", "like", "over", "under",
+        "other", "another", "same", "different", "within", "without", "across", "along", "around",
+        "toward", "towards", "well", "even", "here", "one", "two", "three", "first", "second", "third",
+        "how", "why", "who", "our", "your", "his", "her", "out", "off", "per", "via", "etc", "page"
+    )
 
-        val concepts = sentences.take(5).mapIndexedNotNull { idx, sentence ->
-            val words = sentence.split(Regex("\\s+"))
-            if (words.size >= 4) {
-                val term = if (sentence.contains(" is ")) {
-                    sentence.substringBefore(" is ").trim().take(36)
-                } else if (sentence.contains(":")) {
-                    sentence.substringBefore(":").trim().take(36)
-                } else {
-                    words.take(2).joinToString(" ").trim(',', '.', ';', ':').ifBlank { "Concept ${idx + 1}" }
-                }
-                ConceptDefinition(term = term, definition = sentence)
-            } else null
+    suspend fun analyzeTextNotes(rawText: String, suggestedTitle: String): NoteAnalysisResult {
+        delay(450L)
+        val clean = cleanText(rawText)
+        val sentences = splitSentences(clean)
+        val definitions = extractDefinitions(sentences)
+        val keywords = extractTopKeywords(clean, limit = 16)
+
+        val concepts = if (definitions.isNotEmpty()) {
+            definitions.take(10)
+        } else {
+            // Fallback: pick strongest informative sentences anchored to prominent keyword
+            sentences.take(8).mapNotNull { s ->
+                val anchor = pickKeyTermInSentence(s, keywords) ?: return@mapNotNull null
+                ConceptDefinition(term = anchor.replaceFirstChar(Char::uppercaseChar), definition = s)
+            }
         }
 
-        val topics = concepts.map { it.term.replaceFirstChar(Char::uppercaseChar) }
-            .distinct()
-            .take(4)
-            .ifEmpty { listOf(suggestedTitle.ifBlank { "Core Concepts" }, "Key Facts") }
+        val topics = buildList<String> {
+            concepts.forEach { c ->
+                val t = c.term.trim()
+                if (t.length in 3..34 && none { it.equals(t, ignoreCase = true) }) add(t)
+            }
+            keywords.forEach { kw ->
+                val titleKw = kw.replaceFirstChar(Char::uppercaseChar)
+                if (size < 6 && none { it.equals(titleKw, ignoreCase = true) }) add(titleKw)
+            }
+        }.take(6).ifEmpty {
+            listOf(suggestedTitle.ifBlank { "Core Concepts" })
+        }
 
-        val summary = sentences.take(2).joinToString(" ")
-            .ifBlank { clean.take(200) }
+        val summary = buildSummary(sentences, keywords)
+        val keyFacts = selectKeyFacts(sentences, keywords, limit = 8)
+        val sufficient = clean.length >= 30 && sentences.isNotEmpty()
 
         return NoteAnalysisResult(
-            title = suggestedTitle.ifBlank { "My Study Notes" },
+            title = suggestedTitle.ifBlank { inferTitle(sentences, topics) },
             extractedText = clean,
             summary = summary,
             topics = topics,
             concepts = concepts,
-            keyFacts = sentences.take(5),
-            sufficientContent = clean.length >= 30,
-            warningMessage = if (clean.length < 30) "Add a bit more text for richer quiz questions." else null
+            keyFacts = keyFacts,
+            sufficientContent = sufficient,
+            warningMessage = if (!sufficient) "Please provide a few complete sentences so questions can be generated from your notes." else null
         )
-    }
-
-    suspend fun analyzePdfPlaceholder(fileName: String): NoteAnalysisResult {
-        delay(850L)
-        val baseTitle = fileName.removeSuffix(".pdf").replace('_', ' ').replace('-', ' ').trim()
-            .ifBlank { "Uploaded PDF Notes" }
-        val extracted = """
-            [Simulated PDF Preview for "$fileName"]
-            $baseTitle outlines fundamental definitions, structured processes, and exam-ready principles.
-            Active recall reinforces memory pathways more effectively than passive re-reading.
-            Spaced repetition schedules reviews at expanding intervals to slow down the forgetting curve.
-            Self-testing identifies weak subtopics early so revision time focuses where it matters most.
-            Summarizing complex ideas in your own words reveals genuine conceptual understanding.
-        """.trimIndent()
-        return analyzeTextNotes(extracted, baseTitle)
     }
 
     suspend fun generateQuiz(
@@ -79,58 +83,91 @@ class PrototypeAiSimulator {
         difficulty: Difficulty,
         questionTypes: Set<QuestionType>
     ): Pair<List<QuizQuestion>, String?> {
-        delay(850L)
-        val pool = buildQuestionPool(note).ifEmpty { buildFallbackPool(note) }
-        val filteredByType = pool.filter { it.questionType in questionTypes }
-        val sourcePool = if (filteredByType.isNotEmpty()) filteredByType else pool
+        delay(500L)
+        val clean = cleanText(note.contentText)
+        val sentences = splitSentences(clean)
+        val keywords = extractTopKeywords(clean, limit = 24)
+        val definitions = extractDefinitions(sentences).ifEmpty { note.concepts }
+        val pool = generateDynamicPool(note, sentences, definitions, keywords)
+
+        if (pool.isEmpty()) {
+            return emptyList<QuizQuestion>() to "Not enough readable facts were found in \"${note.title}\". Please add more detailed notes."
+        }
+
+        val filtered = pool.filter { it.questionType in questionTypes }
+        val usable = if (filtered.isNotEmpty()) filtered else pool
+
+        // Group by type so we distribute fairly across user's chosen types
+        val byType = usable.groupBy { it.questionType }.mapValues { it.value.shuffled().toMutableList() }
+        val orderedTypes = questionTypes.filter { !byType[it].isNullOrEmpty() }
+            .ifEmpty { byType.keys.toList() }
 
         val selected = mutableListOf<QuizQuestion>()
-        var idx = 0
-        while (selected.size < questionCount) {
-            val base = sourcePool[idx % sourcePool.size]
-            val pass = idx / sourcePool.size
-            val diffLabel = if (difficulty == Difficulty.MIXED) {
-                listOf("Easy", "Medium", "Hard")[idx % 3]
-            } else {
-                difficulty.label
-            }
-            selected.add(
-                base.copy(
-                    questionId = "sim_q_${idx + 1}",
-                    difficulty = diffLabel,
-                    question = if (pass == 0) base.question else "[Review] ${base.question}"
+        var round = 0
+        var typeCursor = 0
+        while (selected.size < questionCount && round < questionCount * 4) {
+            val t = orderedTypes[typeCursor % orderedTypes.size]
+            val list = byType[t]
+            if (!list.isNullOrEmpty()) {
+                val base = list[round / orderedTypes.size % list.size]
+                val pass = round / usable.size
+                val diffLabel = if (difficulty == Difficulty.MIXED) {
+                    listOf("Easy", "Medium", "Hard")[selected.size % 3]
+                } else difficulty.label
+                selected.add(
+                    base.copy(
+                        questionId = "q_${System.currentTimeMillis()}_${selected.size + 1}",
+                        difficulty = diffLabel,
+                        question = if (pass == 0 || selected.none { it.question == base.question }) {
+                            base.question
+                        } else {
+                            "[Review] ${base.question}"
+                        }
+                    )
                 )
-            )
-            idx++
+            }
+            typeCursor++
+            round++
         }
-        return selected to null
+
+        val warning = if (usable.size < questionCount) {
+            "Generated from all ${usable.size} distinct facts extracted from your notes (some review repeats added)."
+        } else null
+        return selected to warning
     }
 
     suspend fun evaluateOpenAnswers(
         note: StudyNote,
         items: List<Pair<QuizQuestion, String>>
     ): Map<String, ShortAnswerGrade> {
-        delay(650L)
+        delay(350L)
         val result = mutableMapOf<String, ShortAnswerGrade>()
         for ((q, rawAnswer) in items) {
             val student = normalize(rawAnswer)
             val target = normalize(q.correctAnswer)
-            val targetTokens = target.split(" ").filter { it.length >= 2 }.toSet()
-            val studentTokens = student.split(" ").filter { it.length >= 2 }.toSet()
-            val overlap = if (targetTokens.isEmpty()) 0.0 else {
-                targetTokens.count { t -> studentTokens.any { s -> s == t || s.contains(t) || t.contains(s) } }
-                    .toDouble() / targetTokens.size.toDouble()
+            val targetTokens = target.split(" ").filter { it.length >= 2 && it !in stopWords }.toSet()
+                .ifEmpty { target.split(" ").filter { it.isNotBlank() }.toSet() }
+            val studentTokens = student.split(" ").filter { it.isNotBlank() }.toSet()
+
+            val matchedCount = targetTokens.count { t ->
+                studentTokens.any { s -> s == t || (s.length >= 4 && t.length >= 4 && (s.contains(t) || t.contains(s))) }
             }
-            val isCorrect = student == target || (target.isNotEmpty() && student.contains(target)) || overlap >= 0.45
+            val overlap = if (targetTokens.isEmpty()) 0.0 else matchedCount.toDouble() / targetTokens.size.toDouble()
+            val isCorrect = student == target ||
+                (target.length >= 2 && student.contains(target)) ||
+                (targetTokens.size == 1 && matchedCount == 1) ||
+                overlap >= 0.45
+
             val credit = when {
                 isCorrect -> 1.0
                 overlap >= 0.2 -> 0.5
                 else -> 0.0
             }
+
             val explanation = when {
-                isCorrect -> "Great answer! Your response captures the key meaning from \"${note.title}\"."
-                credit >= 0.5 -> "Partially right—you got part of the idea, though your notes highlight: \"${q.correctAnswer}\"."
-                else -> "Good attempt! In your notes, the expected idea is \"${q.correctAnswer}\". ${q.explanation}"
+                isCorrect -> "Great answer! Your response matches the key concept in \"${note.title}\"."
+                credit >= 0.5 -> "Partially right — you covered some key points, though your notes state: \"${q.correctAnswer}\"."
+                else -> "Close effort! According to your notes, the key answer is \"${q.correctAnswer}\". ${q.explanation}"
             }
             result[q.questionId] = ShortAnswerGrade(
                 questionId = q.questionId,
@@ -148,29 +185,47 @@ class PrototypeAiSimulator {
         userQuestion: String,
         onChunk: (String) -> Unit
     ): String {
+        val sentences = splitSentences(cleanText(note.contentText))
         val qLower = userQuestion.lowercase()
+        val qTokens = normalize(userQuestion).split(" ").filter { it.length >= 3 && it !in stopWords }.toSet()
+
         val fullReply = when {
-            "summar" in qLower || "definition" in qLower || "overview" in qLower -> {
-                val defs = note.concepts.take(4).joinToString("\n") { "• **${it.term}**: ${it.definition}" }
-                "Based on your notes for **${note.title}**:\n\n${note.summary}\n\nKey definitions:\n$defs"
+            "summar" in qLower || "overview" in qLower -> {
+                val bullets = note.keyFacts.take(4).joinToString("\n") { "• $it" }
+                "Summary of \"${note.title}\":\n\n${note.summary}\n\nKey facts:\n$bullets"
+            }
+            "definition" in qLower || "define" in qLower || "terms" in qLower -> {
+                if (note.concepts.isNotEmpty()) {
+                    "Key definitions from \"${note.title}\":\n\n" +
+                        note.concepts.take(5).joinToString("\n") { "• ${it.term}: ${it.definition}" }
+                } else {
+                    "Here are the most informative lines from \"${note.title}\":\n\n" +
+                        sentences.take(4).joinToString("\n") { "• $it" }
+                }
             }
             "memory" in qLower || "tip" in qLower || "remember" in qLower -> {
-                val bullets = note.keyFacts.take(3).mapIndexed { i, fact -> "${i + 1}. $fact" }.joinToString("\n")
-                "Here are 3 quick memory anchors from **${note.title}**:\n\n$bullets\n\nTip: Try switching to a 5-question mixed quiz right after reviewing these!"
+                val bullets = note.keyFacts.ifEmpty { sentences }.take(4)
+                    .mapIndexed { i, f -> "${i + 1}. $f" }.joinToString("\n")
+                "Memory anchors from \"${note.title}\":\n\n$bullets\n\nTip: Test yourself immediately using the Quiz tab!"
             }
             "quiz" in qLower || "test" in qLower -> {
-                val firstTopic = note.topics.firstOrNull() ?: note.title
-                val sample = note.keyFacts.firstOrNull() ?: note.summary
-                "Quick verbal check from **${note.title}** ($firstTopic):\n\nHow would you explain this fact in your own words?\n\"$sample\"\n\nReply with your answer or tap the Quiz tab for a graded simulation!"
+                val fact = note.keyFacts.firstOrNull() ?: sentences.firstOrNull() ?: note.summary
+                "Quick check from \"${note.title}\":\n\nIn your own words, explain:\n\"$fact\""
             }
             else -> {
-                val matchedConcept = note.concepts.firstOrNull {
-                    qLower.contains(it.term.lowercase().substringBefore(" "))
-                }
-                if (matchedConcept != null) {
-                    "From your notes on **${note.title}**:\n\n**${matchedConcept.term}** — ${matchedConcept.definition}\n\nRelated topics in this deck: ${note.topics.joinToString(", ")}."
+                // Score every sentence in the actual uploaded note against the user's question
+                val scored = sentences.map { s ->
+                    val sTokens = normalize(s).split(" ").toSet()
+                    val hits = qTokens.count { qt -> sTokens.any { st -> st == qt || (qt.length >= 4 && st.contains(qt)) } }
+                    s to hits
+                }.filter { it.second > 0 }.sortedByDescending { it.second }
+
+                if (scored.isNotEmpty()) {
+                    val topMatches = scored.take(3).joinToString("\n\n") { "• ${it.first}" }
+                    "From your notes on \"${note.title}\":\n\n$topMatches"
                 } else {
-                    "Here's what your notes on **${note.title}** cover around your question:\n\n${note.summary}\n\nCore topics available: ${note.topics.joinToString(", ")}. Ask me about any of these terms for a breakdown!"
+                    "I checked your notes on \"${note.title}\", and I couldn't find an exact match for that question. Here is what your notes DO cover:\n\n" +
+                        "Topics: ${note.topics.joinToString(", ")}\n\nSummary: ${note.summary}"
                 }
             }
         }
@@ -182,23 +237,25 @@ class PrototypeAiSimulator {
         topic: String,
         onChunk: (String) -> Unit
     ): String {
-        val matchingConcept = note.concepts.firstOrNull {
+        val sentences = splitSentences(cleanText(note.contentText))
+        val topicTokens = normalize(topic).split(" ").filter { it.length >= 2 }.toSet()
+        val relevant = sentences.filter { s ->
+            val sn = normalize(s)
+            topicTokens.any { it in sn }
+        }.take(4).ifEmpty { note.keyFacts.take(3).ifEmpty { sentences.take(3) } }
+
+        val concept = note.concepts.firstOrNull {
             it.term.contains(topic, ignoreCase = true) || topic.contains(it.term, ignoreCase = true)
         }
-        val facts = note.keyFacts.take(3).joinToString("\n") { "• $it" }
         val text = buildString {
             appendLine("1. Simple Meaning")
-            if (matchingConcept != null) {
-                appendLine("${matchingConcept.term}: ${matchingConcept.definition}")
-            } else {
-                appendLine("$topic is one of the core ideas in \"${note.title}\". ${note.summary}")
-            }
+            appendLine(concept?.let { "${it.term}: ${it.definition}" } ?: relevant.firstOrNull() ?: note.summary)
             appendLine()
-            appendLine("2. Key Points From Your Notes")
-            appendLine(facts.ifBlank { "• Review the summary card inside your saved note preview." })
+            appendLine("2. Relevant Points From Your Notes")
+            relevant.forEach { appendLine("• $it") }
             appendLine()
             appendLine("3. Quick Memory Tip")
-            append("Try explaining \"$topic\" out loud in one sentence, then test yourself with a quick 5-question quiz in Simulation Mode.")
+            append("Cover these notes and recall the main keyword for \"$topic\" out loud, then run a short quiz.")
         }
         return streamWordByWord(text, onChunk)
     }
@@ -209,25 +266,317 @@ class PrototypeAiSimulator {
         wrongItems: List<QuizEvaluationItem>,
         onChunk: (String) -> Unit
     ): String {
-        val focusList = weakTopics.ifEmpty { note.topics.take(3) }.joinToString(", ")
+        val focusList = weakTopics.ifEmpty { note.topics.take(4) }.joinToString(", ")
+        val facts = note.keyFacts.ifEmpty { splitSentences(note.contentText) }.take(5)
         val text = buildString {
             appendLine("Smart Revision Sheet — ${note.title}")
             appendLine("Focus Topics: $focusList")
             appendLine()
             if (wrongItems.isNotEmpty()) {
-                appendLine("Questions to Reinforce:")
-                wrongItems.take(5).forEach { item ->
-                    appendLine("• [${item.question.topic}] Correct answer: ${item.question.correctAnswer}")
-                    appendLine("  Why: ${item.question.explanation}")
+                appendLine("Missed Questions to Lock In:")
+                wrongItems.take(6).forEach { item ->
+                    appendLine("• [${item.question.topic}] Correct: ${item.question.correctAnswer}")
+                    appendLine("  Excerpt: ${item.question.sourceReference}")
                 }
                 appendLine()
             }
-            appendLine("Core Takeaways:")
-            note.keyFacts.take(4).forEach { appendLine("• $it") }
+            appendLine("Core Facts From Your File:")
+            facts.forEach { appendLine("• $it") }
             appendLine()
-            append("Next step: Tap \"Retry Weak Questions\" to lock these concepts in.")
+            append("Next step: Tap \"Retry Weak Questions\" to verify mastery.")
         }
         return streamWordByWord(text, onChunk)
+    }
+
+    // --- Dynamic NLP Question Builder (works on ANY uploaded or pasted file) ---
+    private fun generateDynamicPool(
+        note: StudyNote,
+        sentences: List<String>,
+        definitions: List<ConceptDefinition>,
+        keywords: List<String>
+    ): List<QuizQuestion> {
+        val pool = mutableListOf<QuizQuestion>()
+        val topicPool = note.topics.ifEmpty { keywords.take(4).map { it.replaceFirstChar(Char::uppercaseChar) } }
+            .ifEmpty { listOf(note.title) }
+        val distractorBank = (definitions.map { it.term } + keywords.map { it.replaceFirstChar(Char::uppercaseChar) })
+            .map { it.trim() }
+            .filter { it.length >= 2 }
+            .distinctBy { it.lowercase() }
+
+        // 1. Definition-based MCQ, Short Answer & Fill Blank
+        definitions.forEachIndexed { idx, def ->
+            val topic = topicPool[idx % topicPool.size]
+            val cleanTerm = def.term.trim()
+            val defBody = extractDefinitionBody(def.definition, cleanTerm)
+
+            // MCQ: Ask which term matches definition
+            val distractors = pickDistractors(cleanTerm, distractorBank, count = 3)
+            if (distractors.size == 3 && defBody.length >= 12) {
+                val options = (listOf(cleanTerm) + distractors).shuffled(Random(idx + cleanTerm.hashCode()))
+                pool.add(
+                    QuizQuestion(
+                        questionId = "def_mcq_$idx",
+                        topic = topic,
+                        difficulty = "Medium",
+                        questionType = QuestionType.MCQ,
+                        question = "According to your notes, which term matches: \"${defBody.take(125)}\"?",
+                        options = options,
+                        correctAnswer = cleanTerm,
+                        explanation = def.definition,
+                        sourceReference = def.definition
+                    )
+                )
+            }
+
+            // Fill in the blank: Mask term in sentence
+            val blanked = replaceFirstWordIgnoreCase(def.definition, cleanTerm, "____")
+            if (blanked != def.definition && blanked.length >= 20) {
+                pool.add(
+                    QuizQuestion(
+                        questionId = "def_fb_$idx",
+                        topic = topic,
+                        difficulty = "Medium",
+                        questionType = QuestionType.FILL_BLANK,
+                        question = blanked,
+                        options = emptyList(),
+                        correctAnswer = cleanTerm,
+                        explanation = def.definition,
+                        sourceReference = def.definition
+                    )
+                )
+            }
+
+            // Short answer
+            if (defBody.length >= 12) {
+                pool.add(
+                    QuizQuestion(
+                        questionId = "def_sa_$idx",
+                        topic = topic,
+                        difficulty = "Hard",
+                        questionType = QuestionType.SHORT_ANSWER,
+                        question = "Based on your notes, briefly explain \"$cleanTerm\".",
+                        options = emptyList(),
+                        correctAnswer = defBody,
+                        explanation = def.definition,
+                        sourceReference = def.definition
+                    )
+                )
+            }
+        }
+
+        // 2. Sentence-level Cloze MCQ, Fill Blank & True/False (True + False mutations!)
+        sentences.filter { it.length in 32..220 }.take(24).forEachIndexed { idx, sentence ->
+            val topic = topicPool[idx % topicPool.size]
+            val keyTerm = pickKeyTermInSentence(sentence, keywords) ?: return@forEachIndexed
+            val blanked = replaceFirstWordIgnoreCase(sentence, keyTerm, "____")
+
+            if (blanked != sentence) {
+                // Cloze MCQ with real distractors from the same document
+                val distractors = pickDistractors(keyTerm, distractorBank, count = 3)
+                if (distractors.size == 3) {
+                    val options = (listOf(keyTerm) + distractors).shuffled(Random(idx * 31 + sentence.hashCode()))
+                    pool.add(
+                        QuizQuestion(
+                            questionId = "cloze_mcq_$idx",
+                            topic = topic,
+                            difficulty = "Easy",
+                            questionType = QuestionType.MCQ,
+                            question = "Fill in the blank from your notes: $blanked",
+                            options = options,
+                            correctAnswer = keyTerm,
+                            explanation = "Your notes state: \"$sentence\"",
+                            sourceReference = sentence
+                        )
+                    )
+                }
+
+                // Fill blank
+                pool.add(
+                    QuizQuestion(
+                        questionId = "cloze_fb_$idx",
+                        topic = topic,
+                        difficulty = "Medium",
+                        questionType = QuestionType.FILL_BLANK,
+                        question = blanked,
+                        options = emptyList(),
+                        correctAnswer = keyTerm,
+                        explanation = sentence,
+                        sourceReference = sentence
+                    )
+                )
+            }
+
+            // True / False: alternate between faithful TRUE and mutated FALSE statement
+            val makeFalse = idx % 2 == 1
+            val wrongSwap = if (makeFalse) pickDistractors(keyTerm, distractorBank, count = 1).firstOrNull() else null
+            if (makeFalse && wrongSwap != null && blanked != sentence) {
+                val falseSentence = replaceFirstWordIgnoreCase(sentence, keyTerm, wrongSwap)
+                pool.add(
+                    QuizQuestion(
+                        questionId = "tf_f_$idx",
+                        topic = topic,
+                        difficulty = "Medium",
+                        questionType = QuestionType.TRUE_FALSE,
+                        question = "True or False: $falseSentence",
+                        options = listOf("True", "False"),
+                        correctAnswer = "False",
+                        explanation = "False — your notes actually say \"$keyTerm\", not \"$wrongSwap\".",
+                        sourceReference = sentence
+                    )
+                )
+            } else {
+                pool.add(
+                    QuizQuestion(
+                        questionId = "tf_t_$idx",
+                        topic = topic,
+                        difficulty = "Easy",
+                        questionType = QuestionType.TRUE_FALSE,
+                        question = "True or False: $sentence",
+                        options = listOf("True", "False"),
+                        correctAnswer = "True",
+                        explanation = "True — this statement matches your uploaded study notes.",
+                        sourceReference = sentence
+                    )
+                )
+            }
+        }
+
+        return pool.distinctBy { normalize(it.question) }
+    }
+
+    private fun extractDefinitions(sentences: List<String>): List<ConceptDefinition> {
+        val result = mutableListOf<ConceptDefinition>()
+        val patterns = listOf(
+            Regex("^([A-Za-z][A-Za-z0-9\\s\\-/()]{2,38})\\s+(?:is|are|refers to|means|represents|describes)\\s+(.{14,})$", RegexOption.IGNORE_CASE),
+            Regex("^([A-Za-z][A-Za-z0-9\\s\\-/()]{2,36}):\\s+(.{14,})$")
+        )
+        for (s in sentences) {
+            for (p in patterns) {
+                val m = p.find(s.trim())
+                if (m != null) {
+                    val term = m.groupValues[1].trim()
+                    val firstWord = term.split(" ").firstOrNull().orEmpty().lowercase()
+                    if (firstWord !in setOf("this", "that", "it", "there", "here", "these", "those", "he", "she", "we", "they", "which", "when")) {
+                        if (result.none { it.term.equals(term, ignoreCase = true) }) {
+                            result.add(ConceptDefinition(term = term, definition = s.trim()))
+                        }
+                        break
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    private fun extractTopKeywords(text: String, limit: Int): List<String> {
+        val freq = mutableMapOf<String, Int>()
+        val properCase = mutableMapOf<String, String>()
+        Regex("\\b[A-Za-z0-9][A-Za-z0-9\\-]{2,}\\b").findAll(text).forEach { m ->
+            val raw = m.value
+            val low = raw.lowercase()
+            if (low in stopWords || raw.length < 3 || raw.all { it.isDigit() && raw.length < 4 }) return@forEach
+            val boost = when {
+                raw.any { it.isDigit() } -> 3
+                raw.all { it.isUpperCase() } && raw.length in 2..6 -> 3
+                raw[0].isUpperCase() -> 2
+                else -> 1
+            }
+            freq[low] = (freq[low] ?: 0) + boost
+            if (!properCase.containsKey(low) || raw[0].isUpperCase()) {
+                properCase[low] = raw
+            }
+        }
+        return freq.entries
+            .sortedByDescending { it.value }
+            .take(limit)
+            .map { properCase[it.key] ?: it.key }
+    }
+
+    private fun pickKeyTermInSentence(sentence: String, keywords: List<String>): String? {
+        // Prefer numbers/years/acronyms, then frequent document keywords present in sentence
+        val numMatch = Regex("\\b\\d{4}\\b|\\b\\d+(?:\\.\\d+)?%\\b").find(sentence)?.value
+        if (numMatch != null) return numMatch
+
+        for (kw in keywords) {
+            if (Regex("\\b${Regex.escape(kw)}\\b", RegexOption.IGNORE_CASE).containsMatchIn(sentence)) {
+                return Regex("\\b${Regex.escape(kw)}\\b", RegexOption.IGNORE_CASE).find(sentence)?.value ?: kw
+            }
+        }
+        return Regex("\\b[A-Za-z]{6,}\\b").findAll(sentence)
+            .map { it.value }
+            .firstOrNull { it.lowercase() !in stopWords }
+    }
+
+    private fun pickDistractors(answer: String, bank: List<String>, count: Int): List<String> {
+        val ansLow = answer.lowercase()
+        val candidates = bank.filter {
+            val l = it.lowercase()
+            l != ansLow && !l.contains(ansLow) && !ansLow.contains(l) && l.length >= 2
+        }.shuffled().take(count).toMutableList()
+
+        // If the uploaded note is very short, supply neutral academic distractors
+        val fallbacks = listOf("Unrelated factor", "Opposite process", "External assumption", "Secondary condition")
+        var fIdx = 0
+        while (candidates.size < count && fIdx < fallbacks.size) {
+            val fb = fallbacks[fIdx++]
+            if (fb.lowercase() != ansLow && candidates.none { it.equals(fb, ignoreCase = true) }) {
+                candidates.add(fb)
+            }
+        }
+        return candidates.take(count)
+    }
+
+    private fun extractDefinitionBody(fullSentence: String, term: String): String {
+        val idx = fullSentence.indexOf(term, ignoreCase = true)
+        if (idx >= 0) {
+            val after = fullSentence.substring(idx + term.length)
+                .trimStart(' ', ':', '-', '–')
+                .replaceFirst(Regex("^(is|are|refers to|means|represents|describes)\\s+", RegexOption.IGNORE_CASE), "")
+                .trim()
+            if (after.length >= 10) return after
+        }
+        return fullSentence
+    }
+
+    private fun replaceFirstWordIgnoreCase(source: String, target: String, replacement: String): String {
+        val pattern = Regex("\\b${Regex.escape(target)}\\b", RegexOption.IGNORE_CASE)
+        return pattern.replaceFirst(source, replacement)
+    }
+
+    private fun cleanText(raw: String): String = raw
+        .replace("\r\n", "\n")
+        .replace(Regex("[\\t ]+"), " ")
+        .replace(Regex("\n{3,}"), "\n\n")
+        .trim()
+
+    private fun splitSentences(text: String): List<String> = text
+        .split(Regex("(?<=[.!?])\\s+|\\n+"))
+        .map { it.trim().trimStart('•', '-', '*', ' ') }
+        .filter { it.length >= 18 && it.count { ch -> ch.isLetter() } >= 10 }
+        .distinct()
+
+    private fun buildSummary(sentences: List<String>, keywords: List<String>): String {
+        if (sentences.isEmpty()) return "Uploaded study material ready for review."
+        val scored = sentences.map { s ->
+            val low = s.lowercase()
+            val score = keywords.take(10).count { it.lowercase() in low }
+            s to score
+        }.sortedByDescending { it.second }
+        return scored.take(2).map { it.first }.joinToString(" ")
+    }
+
+    private fun selectKeyFacts(sentences: List<String>, keywords: List<String>, limit: Int): List<String> {
+        return sentences.sortedByDescending { s ->
+            val low = s.lowercase()
+            keywords.take(12).count { it.lowercase() in low } +
+                if (Regex("\\b\\d+\\b").containsMatchIn(s)) 2 else 0
+        }.take(limit)
+    }
+
+    private fun inferTitle(sentences: List<String>, topics: List<String>): String {
+        return topics.firstOrNull()?.let { "Study Notes: $it" }
+            ?: sentences.firstOrNull()?.split(" ")?.take(4)?.joinToString(" ")
+            ?: "Study Notes"
     }
 
     private suspend fun streamWordByWord(fullText: String, onChunk: (String) -> Unit): String {
@@ -236,181 +585,12 @@ class PrototypeAiSimulator {
         for (i in words.indices) {
             if (i > 0) buffer.append(' ')
             buffer.append(words[i])
-            if (i % 3 == 0 || i == words.lastIndex) {
+            if (i % 4 == 0 || i == words.lastIndex) {
                 onChunk(buffer.toString())
-                delay(28L)
+                delay(24L)
             }
         }
         return fullText
-    }
-
-    private fun buildQuestionPool(note: StudyNote): List<QuizQuestion> = when {
-        note.title.contains("Biology", ignoreCase = true) -> listOf(
-            QuizQuestion("b1", "Mitosis Phases", "Easy", QuestionType.MCQ,
-                "Which acronym represents the correct sequence of mitosis phases?",
-                listOf("PMAT", "PAMT", "MPAT", "TAMG"), "PMAT",
-                "Mitosis proceeds through Prophase, Metaphase, Anaphase, and Telophase.",
-                "The phases of mitosis follow the order Prophase, Metaphase, Anaphase, and Telophase (PMAT)."),
-            QuizQuestion("b2", "Mitosis Phases", "Medium", QuestionType.TRUE_FALSE,
-                "Mitosis creates four genetically unique haploid cells.",
-                listOf("True", "False"), "False",
-                "Mitosis creates two genetically identical diploid cells; meiosis creates four unique haploid gametes.",
-                "Mitosis produces two genetically identical diploid daughter cells used for growth and tissue repair."),
-            QuizQuestion("b3", "Interphase", "Easy", QuestionType.FILL_BLANK,
-                "During Interphase, DNA replication happens in the ____ phase.",
-                emptyList(), "S",
-                "G1 is growth, S is DNA replication, and G2 is preparation for division.",
-                "Interphase precedes division and includes G1 (growth), S (DNA replication), and G2 (preparation)."),
-            QuizQuestion("b4", "Cytokinesis", "Medium", QuestionType.SHORT_ANSWER,
-                "What does cytokinesis divide to finish cell separation?",
-                emptyList(), "The cytoplasm",
-                "Cytokinesis splits the cytoplasm after nuclear division wraps up.",
-                "Cytokinesis divides the cytoplasm to complete cell separation."),
-            QuizQuestion("b5", "Meiosis & Variation", "Hard", QuestionType.MCQ,
-                "When does crossing over occur to increase genetic variation?",
-                listOf("Prophase I of meiosis", "Metaphase of mitosis", "Anaphase", "G1 phase"),
-                "Prophase I of meiosis",
-                "Homologous chromosomes exchange segments during Prophase I of meiosis.",
-                "Crossing over occurs during Prophase I of meiosis and increases genetic variation.")
-        )
-        note.title.contains("Calculus", ignoreCase = true) -> listOf(
-            QuizQuestion("c1", "Fundamental Theorem", "Easy", QuestionType.MCQ,
-                "What is the integral of 1/x dx?",
-                listOf("ln|x| + C", "x^0 + C", "1/x^2 + C", "e^x + C"), "ln|x| + C",
-                "When n = -1, the Power Rule fails and the antiderivative is ln|x| + C.",
-                "When n = -1, the integral of 1/x dx equals ln|x| + C."),
-            QuizQuestion("c2", "U-Substitution", "Medium", QuestionType.TRUE_FALSE,
-                "U-substitution reverses the Chain Rule.",
-                listOf("True", "False"), "True",
-                "Substituting an inner composite function with u undoes the Chain Rule.",
-                "U-substitution reverses the Chain Rule by replacing a composite inner function with a variable u."),
-            QuizQuestion("c3", "Integration by Parts", "Medium", QuestionType.FILL_BLANK,
-                "The mnemonic used to choose u in Integration by Parts is ____.",
-                emptyList(), "LIATE",
-                "LIATE stands for Logarithmic, Inverse trig, Algebraic, Trigonometric, Exponential.",
-                "A helpful guide for choosing u in Integration by Parts is LIATE."),
-            QuizQuestion("c4", "Fundamental Theorem", "Easy", QuestionType.SHORT_ANSWER,
-                "Why do indefinite integrals include a constant C?",
-                emptyList(), "Because the derivative of any constant is zero",
-                "Adding any constant doesn't change the derivative of an antiderivative.",
-                "An indefinite integral includes a constant of integration C because the derivative of any constant is zero."),
-            QuizQuestion("c5", "Integration by Parts", "Hard", QuestionType.MCQ,
-                "Which differentiation rule is reversed by Integration by Parts?",
-                listOf("Product Rule", "Chain Rule", "Quotient Rule", "Power Rule"),
-                "Product Rule",
-                "Integrating both sides of the Product Rule produces uv - integral(v du).",
-                "Integration by Parts reverses the Product Rule using the formula integral(u dv) = uv - integral(v du).")
-        )
-        note.title.contains("Renaissance", ignoreCase = true) -> listOf(
-            QuizQuestion("r1", "Humanism & Patronage", "Easy", QuestionType.MCQ,
-                "Which wealthy Florentine banking family famously sponsored Renaissance artists?",
-                listOf("The Medici", "The Tudors", "The Bourbons", "The Habsburgs"), "The Medici",
-                "Medici patronage funded major painters, sculptors, and architects in Florence.",
-                "Wealthy banking families like the Medici sponsored painters, sculptors, and architects through patronage."),
-            QuizQuestion("r2", "Art Techniques", "Medium", QuestionType.TRUE_FALSE,
-                "Sfumato uses sharp, high-contrast black outlines around figures.",
-                listOf("True", "False"), "False",
-                "Sfumato is a soft, smoky blending technique without harsh outlines.",
-                "Leonardo da Vinci mastered sfumato, a soft smoky blending technique seen in the Mona Lisa."),
-            QuizQuestion("r3", "Art Techniques", "Medium", QuestionType.FILL_BLANK,
-                "Filippo Brunelleschi pioneered linear ____ to create realistic depth.",
-                emptyList(), "perspective",
-                "Linear perspective uses a vanishing point to portray three-dimensional space.",
-                "Filippo Brunelleschi pioneered linear perspective, creating realistic depth using a vanishing point."),
-            QuizQuestion("r4", "Printing Press", "Easy", QuestionType.SHORT_ANSWER,
-                "Who introduced the printing press around 1440 to spread Renaissance ideas?",
-                emptyList(), "Johannes Gutenberg",
-                "Gutenberg's printing press made books far easier to copy and distribute across Europe.",
-                "The printing press, introduced by Johannes Gutenberg around 1440, accelerated the spread of Renaissance ideas across Europe."),
-            QuizQuestion("r5", "Renaissance Masters", "Medium", QuestionType.MCQ,
-                "Which artist painted the ceiling frescoes of the Sistine Chapel?",
-                listOf("Michelangelo", "Raphael", "Brunelleschi", "Gutenberg"),
-                "Michelangelo",
-                "Michelangelo created both the statue of David and the Sistine Chapel ceiling.",
-                "Michelangelo sculpted David and painted the ceiling frescoes of the Sistine Chapel in Vatican City.")
-        )
-        else -> emptyList()
-    }
-
-    private fun buildFallbackPool(note: StudyNote): List<QuizQuestion> {
-        val list = mutableListOf<QuizQuestion>()
-        val topics = note.topics.ifEmpty { listOf("Core Concept") }
-        val otherTerms = note.concepts.map { it.term }.distinct()
-
-        note.concepts.forEachIndexed { idx, c ->
-            val distractors = otherTerms.filter { it != c.term }.take(3).toMutableList()
-            while (distractors.size < 3) {
-                distractors.add(listOf("Unrelated Principle", "Passive Re-reading", "Secondary Hypothesis")[distractors.size])
-            }
-            val options = (listOf(c.term) + distractors).shuffled()
-            list.add(
-                QuizQuestion(
-                    questionId = "gen_mcq_${idx + 1}",
-                    topic = topics[idx % topics.size],
-                    difficulty = "Medium",
-                    questionType = QuestionType.MCQ,
-                    question = "Which term from your notes matches: \"${c.definition.take(110)}\"?",
-                    options = options,
-                    correctAnswer = c.term,
-                    explanation = c.definition,
-                    sourceReference = c.definition
-                )
-            )
-            list.add(
-                QuizQuestion(
-                    questionId = "gen_tf_${idx + 1}",
-                    topic = topics[idx % topics.size],
-                    difficulty = "Easy",
-                    questionType = QuestionType.TRUE_FALSE,
-                    question = "True or False: ${c.definition}",
-                    options = listOf("True", "False"),
-                    correctAnswer = "True",
-                    explanation = "This statement comes directly from your uploaded study notes.",
-                    sourceReference = c.definition
-                )
-            )
-            list.add(
-                QuizQuestion(
-                    questionId = "gen_fb_${idx + 1}",
-                    topic = topics[idx % topics.size],
-                    difficulty = "Medium",
-                    questionType = QuestionType.FILL_BLANK,
-                    question = "The concept defined in your notes as \"${c.definition.take(90)}\" is ____.",
-                    options = emptyList(),
-                    correctAnswer = c.term,
-                    explanation = "${c.term}: ${c.definition}",
-                    sourceReference = c.definition
-                )
-            )
-            list.add(
-                QuizQuestion(
-                    questionId = "gen_sa_${idx + 1}",
-                    topic = topics[idx % topics.size],
-                    difficulty = "Hard",
-                    questionType = QuestionType.SHORT_ANSWER,
-                    question = "Briefly define \"${c.term}\" based on your study notes.",
-                    options = emptyList(),
-                    correctAnswer = c.definition,
-                    explanation = "Key idea from your notes: ${c.definition}",
-                    sourceReference = c.definition
-                )
-            )
-        }
-        return list.ifEmpty {
-            listOf(
-                QuizQuestion(
-                    questionId = "gen_default_1",
-                    topic = note.title,
-                    difficulty = "Easy",
-                    questionType = QuestionType.TRUE_FALSE,
-                    question = "This study deck is titled \"${note.title}\".",
-                    options = listOf("True", "False"),
-                    correctAnswer = "True",
-                    explanation = "Matches your saved study material.",
-                    sourceReference = note.summary.ifBlank { note.title }
-                )
-            )
-        }
     }
 
     private fun normalize(value: String): String =
