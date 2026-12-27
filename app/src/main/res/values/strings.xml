@@ -1,0 +1,119 @@
+<resources>
+    <string name="app_name">AI Study Buddy</string>
+    <string name="tagline">Personal Notes Quiz Generator</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_notes">Notes</string>
+    <string name="nav_quiz">Quiz</string>
+    <string name="nav_analytics">Analytics</string>
+    <string name="nav_tutor">AI Tutor</string>
+
+    <!-- Dashboard -->
+    <string name="welcome_title">Welcome back!</string>
+    <string name="welcome_subtitle">Turn your personal notes into smart quizzes.</string>
+    <string name="streak_label">%1$d Day Streak</string>
+    <string name="stat_questions">Questions Done</string>
+    <string name="stat_mastery">Mastery Level</string>
+    <string name="stat_notes">Study Notes</string>
+    <string name="ai_tutor_title">Your AI Study Tutor</string>
+    <string name="ai_tutor_online">Grounded strictly in your notes</string>
+    <string name="ai_tutor_cta">Ask AI Tutor</string>
+    <string name="quick_actions">Quick Actions</string>
+    <string name="action_upload">Upload Notes</string>
+    <string name="action_quiz_gen">Quiz Gen</string>
+    <string name="action_explain">Explain Topic</string>
+    <string name="action_revision">Revision</string>
+    <string name="recent_notes">Recent Study Notes</string>
+    <string name="view_all">View All</string>
+    <string name="empty_notes_title">No study notes yet</string>
+    <string name="empty_notes_desc">Upload a PDF, TXT, or DOCX file—or paste your notes to generate your first AI quiz.</string>
+    <string name="empty_notes_cta">Add Study Notes</string>
+
+    <!-- Upload & Notes -->
+    <string name="upload_title">Upload Your Materials</string>
+    <string name="upload_subtitle">Upload PDF, TXT, or DOCX files, or paste notes directly. AI will generate questions strictly from your content.</string>
+    <string name="upload_browse">Browse Files</string>
+    <string name="upload_formats">Supported: PDF, TXT, DOCX (max 15 MB)</string>
+    <string name="paste_notes_label">Or Paste Study Notes</string>
+    <string name="note_title_label">Note Title</string>
+    <string name="note_title_hint">e.g. Biology Chapter 4 – Cell Division</string>
+    <string name="note_body_hint">Paste lecture notes, definitions, key formulas, or textbook excerpts here...</string>
+    <string name="analyze_save_button">Analyze &amp; Save Notes</string>
+    <string name="analyzing_notes">Analyzing notes with AI…</string>
+    <string name="your_documents">Your Documents</string>
+    <string name="preview_label">Extracted Text Preview</string>
+    <string name="key_topics">Key Topics</string>
+    <string name="key_concepts">Concepts &amp; Definitions</string>
+    <string name="generate_quiz_cta">Configure Quiz</string>
+    <string name="delete_note">Delete note</string>
+
+    <!-- Quiz Config -->
+    <string name="config_title">Smart Quiz Generator</string>
+    <string name="config_subtitle">Customize how AI tests your mastery of the selected notes.</string>
+    <string name="select_note_label">Study Material</string>
+    <string name="num_questions_label">Number of Questions</string>
+    <string name="difficulty_label">Difficulty Level</string>
+    <string name="question_types_label">Question Types</string>
+    <string name="timer_toggle_label">Enable Countdown Timer</string>
+    <string name="adaptive_label">Adaptive Difficulty</string>
+    <string name="adaptive_hint">Adjusts challenge based on your past accuracy</string>
+    <string name="start_quiz_button">Generate Quiz</string>
+    <string name="generating_quiz">Crafting questions from your notes…</string>
+
+    <!-- Active Quiz -->
+    <string name="question_badge">Question %1$d</string>
+    <string name="completed_label">Answered (%1$d/%2$d)</string>
+    <string name="timer_remaining">Time Left</string>
+    <string name="prev_button">Previous</string>
+    <string name="next_button">Next</string>
+    <string name="submit_quiz">Submit Quiz</string>
+    <string name="evaluating_quiz">Evaluating your answers…</string>
+    <string name="bookmark_question">Bookmark question</string>
+    <string name="short_answer_hint">Type your answer in your own words…</string>
+    <string name="fill_blank_hint">Enter the missing word or phrase…</string>
+    <string name="confirm_submit_title">Submit Quiz?</string>
+    <string name="confirm_submit_body">You have answered %1$d of %2$d questions. Ready to evaluate?</string>
+    <string name="cancel">Cancel</string>
+    <string name="confirm">Submit</string>
+
+    <!-- Results -->
+    <string name="your_score">YOUR SCORE</string>
+    <string name="learning_hub">Learning Hub</string>
+    <string name="learning_hub_sub">Use AI tools to close your knowledge gaps.</string>
+    <string name="metric_questions">QUESTIONS</string>
+    <string name="metric_time">TIME</string>
+    <string name="metric_correct">CORRECT</string>
+    <string name="metric_wrong">WRONG</string>
+    <string name="metric_accuracy">ACCURACY</string>
+    <string name="metric_avg">AVG / Q</string>
+    <string name="retry_weak">Retry Weak Questions</string>
+    <string name="retake_new">New Quiz From Notes</string>
+    <string name="review_answers">Answer Review &amp; Explanations</string>
+    <string name="your_answer_label">Your answer:</string>
+    <string name="correct_answer_label">Correct answer:</string>
+    <string name="source_ref_label">From your notes:</string>
+    <string name="smart_revision_title">Smart Revision Summary</string>
+    <string name="explain_topic_title">Explain Topic Simply</string>
+
+    <!-- Analytics -->
+    <string name="analytics_title">Learning Analytics</string>
+    <string name="strong_topics">Strong Topics</string>
+    <string name="weak_topics">Weak Topics</string>
+    <string name="recommended_revise">Recommended to Revise</string>
+    <string name="recent_attempts">Recent Quiz Attempts</string>
+    <string name="analytics_empty">Complete your first quiz to unlock real performance insights and weak-topic detection.</string>
+
+    <!-- AI Tutor -->
+    <string name="tutor_title">AI Study Tutor</string>
+    <string name="tutor_sub">Answers strictly from your selected notes</string>
+    <string name="tutor_input_hint">Ask anything about your notes…</string>
+    <string name="send_message">Send message</string>
+    <string name="explain_button">Explain Simply</string>
+    <string name="revision_button">Weak-Topic Summary</string>
+
+    <!-- Errors & Generic -->
+    <string name="retry">Retry</string>
+    <string name="close">Close</string>
+    <string name="back">Back</string>
+</resources>

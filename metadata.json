@@ -1,0 +1,6 @@
+{
+  "name": "AI Study Buddy",
+  "description": "Transform your personal study notes into interactive quizzes with AI analysis, semantic grading, explanations, and topic analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
